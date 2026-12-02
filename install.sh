@@ -250,7 +250,7 @@ INSTALL_DIR="$NEW_INSTALL_DIR"
 # tree is swapped wholesale, so these are moved (renamed) from the old
 # tree into the new one — keep in sync with RSYNC_SOURCE_EXCLUDES in
 # tools/deploy.sh. stream.conf.backup.* is intentionally NOT preserved.
-LOCAL_CONFIG_FILES="stream.conf fleet.conf multiview_roster.json capture_backend.state descrambler_mode.state descrambler_stats.json descrambler_stats.clear mediamtx.env hub_registry.json"
+LOCAL_CONFIG_FILES="stream.conf fleet.conf multiview_roster.json capture_backend.state descrambler_mode.state descrambler_stats.json descrambler_stats.clear mediamtx.env hub_registry.json codec_reboot_state.json codec_reboot_exhausted"
 
 # Move preserved config files and the whole logs dir from the old tree to
 # the new one. Rename (mv) is used instead of copy so multi-hundred-MB
@@ -543,6 +543,7 @@ if [ "$TARBALL_MODE" = "true" ]; then
                 --exclude=descrambler_mode.state --exclude=descrambler_stats.json \
                 --exclude=descrambler_stats.clear --exclude=mediamtx.env \
                 --exclude=hub_registry.json --exclude=hub.enabled \
+                --exclude=codec_reboot_state.json --exclude=codec_reboot_exhausted \
                 --exclude=VERSION --exclude=CHANGED.txt \
                 "$INSTALL_DIR" "$SOURCE_DIR" 2>/dev/null \
                 | sed -e "s|^Files $INSTALL_DIR/||; s| and $SOURCE_DIR/.* differ$||" \
