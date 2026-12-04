@@ -987,13 +987,14 @@ else
     fi
 fi
 
-# Apply configuration settings (autostart, auto-restart, etc.)
-# Remove snapshot so handle_config_change.sh re-applies all settings from config.
-# Skipped entirely in "light" scope: the config tree is provably unchanged,
-# and with no snapshot present handle_config_change would restart the
-# stream unconditionally — exactly what a light update must not do.
+# Apply configuration settings (autostart, auto-restart, etc.).
+# Keep the config snapshot across a full update: it records the resolved
+# config the previous services were started with, so handle_config_change
+# can detect real/default changes instead of blindly restarting capture
+# (that blind restart can kill descrambler during startup and is
+# also a bcm2835 open/close-race trigger). Skipped entirely in
+# "light" scope because no runtime service is stopped there.
 if [ "$RESTART_SCOPE" = "full" ] && [ "$HUB_MODE" != "1" ] && [ -f "$SCRIPT_DIR/config/stream.conf" ]; then
-    rm -f /tmp/strema_config_snapshot.conf 2>/dev/null || true
     # Drop the cached DZYGA firmware version so the web service re-reads it
     # via the OLED menu after this install (it may have been re-flashed).
     rm -f /tmp/strema_dzyga_fw_version.txt 2>/dev/null || true
@@ -1009,15 +1010,44 @@ if [ "$RESTART_SCOPE" = "full" ] && [ "$HUB_MODE" != "1" ] && [ -f "$SCRIPT_DIR/
         # in the systemd unit files, but this direct invocation from
         # install.sh needs it set explicitly too, or it silently can't find
         # config/stream.conf and skips applying autostart settings.
-        sudo STREMA_INSTALL_DIR="$SCRIPT_DIR" "$SCRIPT_DIR/scripts/strema" handle_config_change 2>/dev/null || true
+        sudo STREMA_INSTALL_DIR="$SCRIPT_DIR" STREMA_CONFIG_INSTALL_CONTEXT=1 "$SCRIPT_DIR/scripts/strema" handle_config_change 2>/dev/null || true
     else
-        sudo python3 "$SCRIPT_DIR/scripts/handle_config_change.py" 2>/dev/null || true
+        sudo STREMA_CONFIG_INSTALL_CONTEXT=1 python3 "$SCRIPT_DIR/scripts/handle_config_change.py" 2>/dev/null || true
     fi
 fi
 
 # Restart services if they were running before update. Only in "full"
 # scope — a light update never stopped them.
 if [ "$RESTART_SCOPE" = "full" ] && [ "$HUB_MODE" != "1" ] && [ "$STREAM_WAS_ACTIVE" = "true" ]; then
+    # Do not open the stream encoder concurrently with capture startup.
+    # mediamtx's /raw byte counter increases only while capture emits H.264;
+    # on descrambler devices this can take well over the old fixed 2 s.
+    # The wait is bounded — a missing camera must not wedge updates.
+    echo "Waiting for camera capture feed..."
+    capture_ready=false
+    last_feed_bytes=""
+    for _ in $(seq 1 20); do
+        feed_state=$(curl -fsS --max-time 1 http://127.0.0.1:9997/v3/paths/get/raw 2>/dev/null || true)
+        if printf '%s' "$feed_state" | grep -q '"ready":true'; then
+            feed_bytes=$(printf '%s' "$feed_state" | sed -n 's/.*"inboundBytes":\([0-9][0-9]*\).*/\1/p')
+            if [ -z "$feed_bytes" ]; then
+                feed_bytes=$(printf '%s' "$feed_state" | sed -n 's/.*"bytesReceived":\([0-9][0-9]*\).*/\1/p')
+            fi
+            if [ -n "$last_feed_bytes" ] && [ -n "$feed_bytes" ] && [ "$feed_bytes" -gt "$last_feed_bytes" ]; then
+                capture_ready=true
+                break
+            fi
+            last_feed_bytes="$feed_bytes"
+        else
+            last_feed_bytes=""
+        fi
+        sleep 1
+    done
+    if [ "$capture_ready" = "true" ]; then
+        echo "✅ Capture feed is ready"
+    else
+        echo "⚠️  Capture feed not ready after 20s — starting stream anyway"
+    fi
     echo "Restarting stream service..."
     sudo systemctl start forpost-stream || true
     # Give the service a moment to become active; if it failed, the web UI can be used to start it
@@ -1068,12 +1098,12 @@ rollback_install() {
                 sudo systemctl start forpost-stream 2>/dev/null || true
             fi
         fi
-        rm -f /tmp/strema_config_snapshot.conf /tmp/strema_dzyga_fw_version.txt 2>/dev/null || true
+        rm -f /tmp/strema_dzyga_fw_version.txt 2>/dev/null || true
         if [ "$HUB_MODE" != "1" ] && [ -f "$INSTALL_DIR/config/stream.conf" ]; then
             if [ -x "$INSTALL_DIR/scripts/strema" ]; then
-                sudo STREMA_INSTALL_DIR="$INSTALL_DIR" "$INSTALL_DIR/scripts/strema" handle_config_change 2>/dev/null || true
+                sudo STREMA_INSTALL_DIR="$INSTALL_DIR" STREMA_CONFIG_INSTALL_CONTEXT=1 "$INSTALL_DIR/scripts/strema" handle_config_change 2>/dev/null || true
             else
-                sudo python3 "$INSTALL_DIR/scripts/handle_config_change.py" 2>/dev/null || true
+                sudo STREMA_CONFIG_INSTALL_CONTEXT=1 python3 "$INSTALL_DIR/scripts/handle_config_change.py" 2>/dev/null || true
             fi
         fi
         sudo systemctl restart forpost-stream-web 2>/dev/null || true
@@ -1094,12 +1124,11 @@ rollback_install() {
             if [ "$STREAM_WAS_ACTIVE" = "true" ]; then
                 sudo systemctl start forpost-stream 2>/dev/null || true
             fi
-            rm -f /tmp/strema_config_snapshot.conf 2>/dev/null || true
             if [ -f "$INSTALL_DIR/config/stream.conf" ]; then
                 if [ -f "$INSTALL_DIR/scripts/strema" ]; then
-                    sudo STREMA_INSTALL_DIR="$INSTALL_DIR" "$INSTALL_DIR/scripts/strema" handle_config_change 2>/dev/null || true
+                    sudo STREMA_INSTALL_DIR="$INSTALL_DIR" STREMA_CONFIG_INSTALL_CONTEXT=1 "$INSTALL_DIR/scripts/strema" handle_config_change 2>/dev/null || true
                 else
-                    sudo python3 "$INSTALL_DIR/scripts/handle_config_change.py" 2>/dev/null || true
+                    sudo STREMA_CONFIG_INSTALL_CONTEXT=1 python3 "$INSTALL_DIR/scripts/handle_config_change.py" 2>/dev/null || true
                 fi
             fi
         fi
