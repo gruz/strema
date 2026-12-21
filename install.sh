@@ -1046,7 +1046,7 @@ if [ "$RESTART_SCOPE" = "full" ] && [ "$HUB_MODE" != "1" ] && [ "$STREAM_WAS_ACT
     if [ "$capture_ready" = "true" ]; then
         echo "✅ Capture feed is ready"
     else
-        echo "⚠️  Capture feed not ready after 20s — starting stream anyway"
+        echo "⚠️  Capture feed not ready after 20s — stream supervisor will wait without starting the encoder"
     fi
     echo "Restarting stream service..."
     sudo systemctl start forpost-stream || true
